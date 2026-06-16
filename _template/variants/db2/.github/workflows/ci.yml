@@ -1,0 +1,135 @@
+# CI ワークフロー（DB2 variant）
+# - 既存 ci.yml に DB2 services / CLI Driver cache / migration 検証を追加
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    name: Lint & Test (Python ${{ matrix.python-version }} / DB2)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12"]
+
+    services:
+      db2:
+        # 2026-06 時点の最新安定版に固定（mutable な :latest を避け再現性を確保）
+        image: icr.io/db2_community/db2:11.5.9.0
+        env:
+          LICENSE: accept
+          DB2INST1_PASSWORD: "db2inst1pwd"
+          DBNAME: testdb
+        ports:
+          - 50000:50000
+        options: >-
+          --privileged=true
+          --health-cmd "su - db2inst1 -c 'db2 connect to testdb'"
+          --health-interval 30s
+          --health-timeout 10s
+          --health-retries 20
+          --health-start-period 60s
+
+    steps:
+      - name: テンプレ setup 完了チェック
+        run: |
+          if [ -d "_template" ] && [ ! -f ".template-config.toml" ]; then
+            echo "::error::setup 未実施。tools/setup_db.py を実行してください"
+            exit 1
+          fi
+
+      - name: リポジトリ取得
+        uses: actions/checkout@v6
+
+      - name: Python セットアップ
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: DB2 CLI Driver キャッシュ
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ibm_db_clidriver
+          key: ibm-db-clidriver-${{ runner.os }}-v11
+
+      - name: 依存関係インストール
+        # DB2 ドライバ（ibm_db）の取得には CLI Driver の自動 DL を伴う
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          pip install -e ".[dev,db,sql-lint,sql-check]"
+
+      - name: DB2 接続確認
+        run: |
+          python -c "import ibm_db; \
+            conn = ibm_db.connect('DATABASE=testdb;HOSTNAME=localhost;PORT=50000;PROTOCOL=TCPIP;UID=db2inst1;PWD=db2inst1pwd;', '', ''); \
+            print('DB2 connection OK')"
+
+      - name: ruff（lint）
+        run: ruff check .
+
+      - name: ruff format（format チェック）
+        run: ruff format --check .
+
+      - name: mypy（型検査）
+        run: mypy app
+
+      - name: sqlfluff（SQL lint）
+        run: sqlfluff lint app/source/sql migrations
+
+      - name: プロジェクト固有 MUST ルール検査
+        run: python tools/check_project_rules.py app
+
+      - name: Alembic migration（前進・後退検証）
+        env:
+          DATABASE_URL: "ibm_db_sa://db2inst1:db2inst1pwd@localhost:50000/testdb"
+        run: |
+          if [ -f alembic.ini ]; then
+            alembic upgrade head
+            alembic downgrade base
+            alembic upgrade head
+          else
+            echo "alembic.ini 不在のため migration 検証 skip"
+          fi
+
+      - name: pytest（テスト + カバレッジ計測）
+        env:
+          DATABASE_URL: "ibm_db_sa://db2inst1:db2inst1pwd@localhost:50000/testdb"
+        run: |
+          pytest -q \
+            --cov=app \
+            --cov-report=term-missing \
+            --cov-report=html \
+            --cov-report=xml \
+            --cov-fail-under=50
+
+      - name: カバレッジレポート artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report-py${{ matrix.python-version }}
+          path: |
+            htmlcov/
+            coverage.xml
+          if-no-files-found: ignore
+
+      - name: パイプラインログ artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: log-pipeline-py${{ matrix.python-version }}
+          path: log/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: pre-commit（横断チェック）
+        run: pre-commit run --all-files --show-diff-on-failure

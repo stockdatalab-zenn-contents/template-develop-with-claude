@@ -1,0 +1,125 @@
+# CI ワークフロー（SQL Server variant）
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    name: Lint & Test (Python ${{ matrix.python-version }} / MSSQL)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12"]
+
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "YourStrong!Passw0rd"
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P YourStrong!Passw0rd -Q 'SELECT 1'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: テンプレ setup 完了チェック
+        run: |
+          if [ -d "_template" ] && [ ! -f ".template-config.toml" ]; then
+            echo "::error::setup 未実施。tools/setup_db.py を実行してください"
+            exit 1
+          fi
+
+      - name: リポジトリ取得
+        uses: actions/checkout@v6
+
+      - name: Python セットアップ
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Microsoft ODBC Driver 18 インストール
+        run: |
+          curl https://packages.microsoft.com/keys/microsoft.asc | sudo apt-key add -
+          curl https://packages.microsoft.com/config/ubuntu/24.04/prod.list \
+            | sudo tee /etc/apt/sources.list.d/mssql-release.list
+          sudo apt-get update
+          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 unixodbc-dev
+
+      - name: 依存関係インストール
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          pip install -e ".[dev,db,sql-lint,sql-check]"
+
+      - name: ruff（lint）
+        run: ruff check .
+
+      - name: ruff format（format チェック）
+        run: ruff format --check .
+
+      - name: mypy（型検査）
+        run: mypy app
+
+      - name: sqlfluff（SQL lint）
+        run: sqlfluff lint app/source/sql migrations
+
+      - name: プロジェクト固有 MUST ルール検査
+        run: python tools/check_project_rules.py app
+
+      - name: Alembic migration（前進・後退検証）
+        env:
+          DATABASE_URL: "mssql+pyodbc://sa:YourStrong!Passw0rd@localhost:1433/master?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=no"
+        run: |
+          if [ -f alembic.ini ]; then
+            alembic upgrade head
+            alembic downgrade base
+            alembic upgrade head
+          else
+            echo "alembic.ini 不在のため migration 検証 skip"
+          fi
+
+      - name: pytest（テスト + カバレッジ計測）
+        env:
+          DATABASE_URL: "mssql+pyodbc://sa:YourStrong!Passw0rd@localhost:1433/master?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=no"
+        run: |
+          pytest -q \
+            --cov=app \
+            --cov-report=term-missing \
+            --cov-report=html \
+            --cov-report=xml \
+            --cov-fail-under=50
+
+      - name: カバレッジレポート artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report-py${{ matrix.python-version }}
+          path: |
+            htmlcov/
+            coverage.xml
+          if-no-files-found: ignore
+
+      - name: パイプラインログ artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: log-pipeline-py${{ matrix.python-version }}
+          path: log/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: pre-commit（横断チェック）
+        run: pre-commit run --all-files --show-diff-on-failure

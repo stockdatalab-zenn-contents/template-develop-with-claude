@@ -1,0 +1,36 @@
+# pre-commit 設定
+# - 導入: pip install pre-commit && pre-commit install
+# - 手動実行: pre-commit run --all-files
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+        # log/  : `開発ルール_ログ出力.md` 準拠の生成物（.gitignore 済）
+        # assets/: AGENTS.md 規約のサンプル資材置場（巨大バイナリ許容）
+        # 誤コミット時に 1MB ガードで混乱しないよう本フックの対象外とする
+        exclude: '^(log|assets)/'
+      - id: mixed-line-ending
+        args: ["--fix=lf"]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.17
+    hooks:
+      - id: ruff
+        args: ["--fix"]
+      - id: ruff-format
+
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v2.1.0
+    hooks:
+      - id: mypy
+        additional_dependencies: []
+        args: ["--ignore-missing-imports"]
+        files: ^app/

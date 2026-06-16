@@ -1,0 +1,3 @@
+# 実行時依存関係
+# - 開発用依存は pyproject.toml の [project.optional-dependencies].dev に記載
+# - 追加時はバージョン指定を推奨

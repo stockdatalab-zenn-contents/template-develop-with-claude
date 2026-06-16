@@ -1,0 +1,5 @@
+# SQLite variant 固有
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal

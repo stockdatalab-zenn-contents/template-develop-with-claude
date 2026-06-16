@@ -1,0 +1,19 @@
+# CODEOWNERS
+# - パスごとのレビュー担当を指定
+# - PR で自動的にレビュアー指名
+# - 詳細: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# 既定の所有者（全ファイル）
+* @OWNER
+
+# GitHub Actions / CI
+/.github/                   @OWNER
+
+# Python アプリ本体
+/app/                       @OWNER
+
+# テスト
+/tests/                     @OWNER
+
+# ドキュメント
+/docs/                      @OWNER

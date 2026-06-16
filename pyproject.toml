@@ -1,0 +1,104 @@
+# プロジェクト設定
+# - 依存・lint・format・型検査・テストをここに集約
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "your-project"
+version = "0.0.1"
+description = "Claude と人間が協業して開発するプロジェクト"
+readme = "README.md"
+requires-python = "==3.12.*"
+license = { file = "LICENSE" }
+authors = [{ name = "OWNER", email = "<OWNER_EMAIL>" }]
+dependencies = []
+
+[project.optional-dependencies]
+# 開発ツール（lint・format・型検査・テスト・フック）
+# - format は ruff format（black 後継）に統一
+dev = [
+  "pytest>=8.0",
+  "pytest-cov>=5.0",
+  "ruff>=0.8",
+  "mypy>=2.0",
+  "pre-commit>=4.0",
+]
+# データ加工ライブラリ
+# - `開発ルール_データ加工.md` が前提とする pandas / polars
+# - dev には含めず、利用プロジェクトのみ明示的に install
+data = [
+  "pandas>=2.2",
+  "polars>=1.0",
+]
+# 進捗表示ライブラリ
+# - `開発ルール_ログ出力.md` が前提とする tqdm
+# - dev には含めず、利用プロジェクトのみ明示的に install
+log = [
+  "tqdm>=4.66",
+]
+
+[tool.setuptools.packages.find]
+where = ["app"]
+
+# ----- ruff -----
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["99_old", ".venv", "build", "dist"]
+
+[tool.ruff.lint]
+select = [
+  "E",   # pycodestyle errors
+  "W",   # pycodestyle warnings
+  "F",   # pyflakes
+  "I",   # isort
+  "B",   # bugbear
+  "UP",  # pyupgrade
+  "SIM", # simplify
+]
+# 個別ルール追加
+# - S110 / S112: RULE-D7（except: pass / except: continue 禁止）
+extend-select = [
+  "S110",
+  "S112",
+]
+ignore = []
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.ruff.lint.isort]
+# プロジェクト内モジュール（first-party）の明示指定
+# - pythonpath = ["app"] により `from source.xxx import yyy` の形式で import される
+# - tools/ は外部 import を持たない自己完結スクリプトのため対象外
+known-first-party = ["source"]
+
+# ----- mypy -----
+# tests は exclude に含め、対象外とする。
+# 将来 tests も型検査対象に含める場合は exclude から外し、
+# [[tool.mypy.overrides]] module = "tests.*" で lenient 設定を推奨。
+[tool.mypy]
+python_version = "3.12"
+strict = false
+ignore_missing_imports = true
+exclude = ["99_old", "build", "dist", ".venv", "tools", "tests"]
+
+# ----- pytest -----
+[tool.pytest.ini_options]
+minversion = "8.0"
+addopts = "-ra --strict-markers"
+# tests/ にアプリ本体テスト、tools/ に補助スクリプトの co-locate テスト
+testpaths = ["tests", "tools"]
+# tests/ は test_*.py、tools/ は <name>_test.py 形式の両方を discovery
+python_files = ["test_*.py", "*_test.py"]
+pythonpath = ["app"]
+
+# ----- coverage -----
+[tool.coverage.run]
+source = ["app"]
+omit = ["tests/*", "tools/*", "99_old/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

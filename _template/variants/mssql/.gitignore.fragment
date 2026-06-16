@@ -1,0 +1,8 @@
+# SQL Server variant 固有
+*.bcp
+*.mdf
+*.ldf
+
+# ODBC 設定（個人開発環境）
+odbc.ini
+odbcinst.ini

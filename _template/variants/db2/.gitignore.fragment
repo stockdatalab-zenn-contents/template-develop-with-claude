@@ -1,0 +1,8 @@
+# DB2 variant 固有
+*.ixf
+*.del
+*.bcp
+db2dump/
+
+# DB2 CLI Driver キャッシュ（CI runner で展開される場所）
+~/.cache/ibm_db_clidriver

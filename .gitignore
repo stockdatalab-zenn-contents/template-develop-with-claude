@@ -1,0 +1,97 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# venv
+.venv/
+venv/
+env/
+ENV/
+
+# テスト・カバレッジ
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+.hypothesis/
+
+# 型検査
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+.pytype/
+
+# lint / format
+.ruff_cache/
+
+# 環境変数・シークレット
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# ログ・キャッシュ
+*.log
+logs/
+log/
+.cache/
+tmp/
+temp/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Claude / agent ローカル設定
+.claude/
+CLAUDE.md
+AGENTS.md
+
+# 旧ファイル退避
+99_old/
+
+# その他
+references/develop_rules/
+
+# 一時的に除外
+docs/
+references/
+SECURITY.md
+THIRD_PARTY_NOTICES.md

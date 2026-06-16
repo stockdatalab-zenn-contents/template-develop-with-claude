@@ -1,0 +1,102 @@
+# Claude SQL 簡易検証ワークフロー（SQL Server variant）
+name: SQL Check (Claude / MSSQL)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'app/source/sql/**/*.sql'
+      - 'migrations/**/*.py'
+      - 'tests/fixtures/sql/**'
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  id-token: write
+  actions: read
+
+jobs:
+  sql-check:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "YourStrong!Passw0rd"
+        ports:
+          - 1433:1433
+
+    steps:
+      - name: リポジトリ取得
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Python セットアップ
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Microsoft ODBC Driver 18 インストール
+        run: |
+          curl https://packages.microsoft.com/keys/microsoft.asc | sudo apt-key add -
+          curl https://packages.microsoft.com/config/ubuntu/24.04/prod.list \
+            | sudo tee /etc/apt/sources.list.d/mssql-release.list
+          sudo apt-get update
+          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 unixodbc-dev
+
+      - name: 依存関係インストール
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,db,sql-lint,sql-check]"
+
+      - name: sqlfluff parse / lint
+        run: sqlfluff lint app/source/sql migrations || true
+
+      - name: Claude による簡易検証
+        uses: anthropics/claude-code-action@v1
+        env:
+          DATABASE_URL: "mssql+pyodbc://sa:YourStrong!Passw0rd@localhost:1433/master?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=no"
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+            DIALECT: tsql
+
+            ## タスク: SQL の簡易検証（SQL Server）
+
+            1. **構文確認**
+               - `python tools/sql_parse_check.py --dialect tsql --format json
+                 app/source/sql migrations`
+               - エラーは inline コメントで指摘
+
+            2. **ダミーデータ生成**
+               - DDL から SQL Server のスキーマを推定
+               - 型（`NVARCHAR`, `INT`, `DECIMAL`, `DATETIME2` 等）・主キー・
+                 `IDENTITY(1,1)` を考慮した INSERT を 3〜5 行生成
+               - `tests/fixtures/sql/_generated/` に保存
+
+            3. **実行時エラー検証**
+               - `python tools/sql_dummy_runner.py --database-url "$DATABASE_URL"
+                 --ddl <DDL> --fixtures <FIX> --query <Q> --format json`
+               - 例外を PR コメントに報告
+
+            4. **SQL Server 固有チェック**
+               - ストアド / バッチ冒頭に `SET NOCOUNT ON` 指定
+               - 識別子エスケープが `[]` で統一されているか
+               - `TOP N` / `OFFSET ... FETCH NEXT` の使い分けが適切か
+               - スキーマ修飾（`dbo.`）が明示されているか
+
+            5. **レポート**
+               - `python tools/sql_check_report.py` で Markdown 生成
+               - PR コメントに投稿
+
+            日本語・体言止めで簡潔に。
+          claude_args: |
+            --allowedTools "Bash(python:*),Bash(sqlfluff:*),Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Read,Write,mcp__github_inline_comment__create_inline_comment"

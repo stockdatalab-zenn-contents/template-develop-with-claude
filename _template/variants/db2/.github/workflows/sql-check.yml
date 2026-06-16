@@ -1,0 +1,128 @@
+# Claude SQL 簡易検証ワークフロー（DB2 variant）
+# - .sql / migrations/ 変更時に DB2 services 起動 + Claude 3 段階検証を実行
+name: SQL Check (Claude / DB2)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'app/source/sql/**/*.sql'
+      - 'migrations/**/*.py'
+      - 'tests/fixtures/sql/**'
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  id-token: write
+  actions: read
+
+jobs:
+  sql-check:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+
+    services:
+      db2:
+        # 2026-06 時点の最新安定版に固定（mutable な :latest を避け再現性を確保）
+        image: icr.io/db2_community/db2:11.5.9.0
+        env:
+          LICENSE: accept
+          DB2INST1_PASSWORD: "db2inst1pwd"
+          DBNAME: testdb
+        ports:
+          - 50000:50000
+        options: >-
+          --privileged=true
+          --health-cmd "su - db2inst1 -c 'db2 connect to testdb'"
+          --health-interval 30s
+          --health-timeout 10s
+          --health-retries 20
+          --health-start-period 60s
+
+    steps:
+      - name: リポジトリ取得
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Python セットアップ
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: DB2 CLI Driver キャッシュ
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ibm_db_clidriver
+          key: ibm-db-clidriver-${{ runner.os }}-v11
+
+      - name: 依存関係インストール
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,db,sql-lint,sql-check]"
+
+      - name: sqlfluff parse / lint
+        run: sqlfluff lint app/source/sql migrations || true
+
+      - name: DB2 接続確認
+        run: |
+          python -c "import ibm_db; \
+            ibm_db.connect('DATABASE=testdb;HOSTNAME=localhost;PORT=50000;PROTOCOL=TCPIP;UID=db2inst1;PWD=db2inst1pwd;', '', ''); \
+            print('DB2 OK')"
+
+      - name: Claude による簡易検証
+        uses: anthropics/claude-code-action@v1
+        env:
+          DATABASE_URL: "ibm_db_sa://db2inst1:db2inst1pwd@localhost:50000/testdb?CURRENTSCHEMA=DB2INST1"
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+            DIALECT: db2
+
+            ## タスク: SQL の簡易検証（DB2）
+
+            この PR で変更された .sql ファイルに対し、以下を順番に実施:
+
+            1. **構文確認**
+               - `python tools/sql_parse_check.py --dialect db2 --format json app/source/sql migrations`
+                 を実行し、結果を解釈
+               - エラーがあれば inline コメントで指摘
+
+            2. **ダミーデータ生成**
+               - 変更された SQL（DDL / クエリ）から DB2 のスキーマを推定
+               - DB2 の型（`VARCHAR`, `INTEGER`, `DECFLOAT`, `TIMESTAMP` 等）・
+                 NULL 許容・主キー・`GENERATED ALWAYS AS IDENTITY` を考慮した
+                 INSERT を 3〜5 行生成
+               - `tests/fixtures/sql/_generated/` に保存
+
+            3. **実行時エラー検証**
+               - 環境変数 `DATABASE_URL` の DB2 services に対し:
+                 a. DDL を一時スキーマに適用
+                 b. ダミーデータを load
+                 c. 対象クエリを実行
+               - `python tools/sql_dummy_runner.py --database-url "$DATABASE_URL"
+                 --ddl <DDL_PATH> --fixtures <FIXTURES_PATH> --query <QUERY_PATH>
+                 --format json` の出力を解釈
+               - エラーがあれば原因を PR コメントで報告
+
+            4. **DB2 固有チェック**
+               - `LIMIT` 不可、`FETCH FIRST N ROWS ONLY` を使用しているか
+               - 識別子は大文字に正規化される前提で記述されているか
+               - 文字列リテラルがシングルクォート `''`、識別子はダブルクォート `""` か
+               - `CURRENTSCHEMA` が接続文字列で明示されているか
+
+            5. **レポート**
+               - `python tools/sql_check_report.py` で Markdown 生成
+               - PR コメントに以下を投稿:
+                 - 構文: OK / NG
+                 - ダミーデータ: 生成 OK / NG
+                 - 実行: OK / NG
+                 - DB2 固有指摘: 該当あれば
+
+            日本語・体言止めで簡潔に。
+          claude_args: |
+            --allowedTools "Bash(python:*),Bash(sqlfluff:*),Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Read,Write,mcp__github_inline_comment__create_inline_comment"

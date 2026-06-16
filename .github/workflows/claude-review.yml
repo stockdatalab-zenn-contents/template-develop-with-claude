@@ -1,0 +1,38 @@
+# PR 作成・更新時に Claude による自動レビューを実行
+# - 人間 PR / Claude PR の双方にレビューが走る可能性あり
+# - 不要な場合は本ファイルを削除
+name: Claude Auto Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  id-token: write
+  # PR の CI ステータス確認・カバレッジ artifact 参照に必要
+  actions: read
+
+jobs:
+  review:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - name: リポジトリ取得
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Claude レビュー実行
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            この PR をレビューしてください。
+            - 変更内容の要約
+            - バグ・セキュリティ上の懸念
+            - 設計・可読性・テスト観点での指摘
+            - 改善案
+            日本語・体言止めで簡潔にコメント。
